@@ -360,3 +360,5 @@ private fun openInBrowser(url: String) {
 actual fun prefetchVideo(url: String) {
     extractYouTubeId(url.trim())?.let(YouTubeStreamResolver::prefetch)
 }
+
+internal actual val platformPlaysDirectVideo: Boolean = false

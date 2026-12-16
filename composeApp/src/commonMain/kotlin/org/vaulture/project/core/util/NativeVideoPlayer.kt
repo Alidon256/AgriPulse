@@ -51,10 +51,17 @@ private val PlayerRed = Color(0xFFFF0033)
 
 /**
  * Plays a YouTube link through the platform's YouTube player (embed on Android and the web,
- * the FFmpeg stream player on desktop).
+ * the FFmpeg stream player on desktop). On the web it also plays direct video files.
  */
 @Composable
 expect fun PlatformYouTubePlayer(url: String, modifier: Modifier, autoPlay: Boolean)
+
+/**
+ * True where direct video files must also go to [PlatformYouTubePlayer]. On the web the shared
+ * player fetches video with CORS, which most hosts (Firebase Storage included) do not allow, so
+ * the browser's own video element plays them instead.
+ */
+internal expect val platformPlaysDirectVideo: Boolean
 
 /**
  * Warms up a video so it starts quickly when opened. Only desktop needs it: there a YouTube
@@ -78,7 +85,7 @@ fun NativeVideoPlayer(
     val cleanUrl = url.trim()
     when {
         cleanUrl.isBlank() -> Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black))
-        isYouTubeUrl(cleanUrl) -> PlatformYouTubePlayer(cleanUrl, modifier, autoPlay)
+        isYouTubeUrl(cleanUrl) || platformPlaysDirectVideo -> PlatformYouTubePlayer(cleanUrl, modifier, autoPlay)
         else -> AgriVideoPlayer(cleanUrl, modifier, autoPlay)
     }
 }

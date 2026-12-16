@@ -1,7 +1,7 @@
 // Server-side proxy for Gemini. The API key is read from the GEMINI_API_KEY
 // environment variable on Vercel and never reaches the Android, desktop or web clients.
 
-const MODEL = "gemini-2.5-flash";
+const MODEL = "gemini-3.5-flash";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // Vercel caps request bodies at 4.5 MB
 const MAX_PARTS = 8;

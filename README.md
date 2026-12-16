@@ -14,7 +14,7 @@
 [![Dependency Injection](https://img.shields.io/badge/DI-Koin%204.0-00E676.svg?style=flat&logo=koin&logoColor=black)](https://insert-koin.io/)
 [![HTTP Client](https://img.shields.io/badge/Networking-Ktor%203.3.2-087CFA.svg?style=flat&logo=ktor&logoColor=white)](https://ktor.io/)
 [![Cloud Backend](https://img.shields.io/badge/Backend-Firebase%20KMP-FFCA28.svg?style=flat&logo=firebase&logoColor=black)](https://firebase.google.com/)
-[![Generative AI](https://img.shields.io/badge/AI-Google%20Gemini%202.5-EA4335.svg?style=flat&logo=google-gemini&logoColor=white)](https://deepmind.google/technologies/gemini/)
+[![Generative AI](https://img.shields.io/badge/AI-Google%20Gemini%203.5-EA4335.svg?style=flat&logo=google-gemini&logoColor=white)](https://deepmind.google/technologies/gemini/)
 [![UN SDG Alignment](https://img.shields.io/badge/UN_SDG-2_%26_13-009688.svg?style=flat&logo=unitednations&logoColor=white)](https://sdgs.un.org/goals)
 
 ---
@@ -25,7 +25,7 @@ Smallholder farmers across Sub-Saharan Africa and developing agricultural econom
 
 **AgriPulse** is an offline-resilient, cross-platform agricultural management and diagnostic system developed using **Kotlin Multiplatform (KMP)** and **Compose Multiplatform**. It unifies:
 
-1. **Multimodal Agronomic AI Diagnostics**: Combines a local deterministic Kotlin scoring engine (`AgronomicRiskEngine`) with Google Gemini 2.5 Flash for plant pathology analysis and organic remedy generation.
+1. **Multimodal Agronomic AI Diagnostics**: Combines a local deterministic Kotlin scoring engine (`AgronomicRiskEngine`) with Google Gemini 3.5 Flash for plant pathology analysis and organic remedy generation.
 2. **Community Resilience Spaces**: Real-time peer-to-peer knowledge sharing with media attachments, localized discussions, and full in-place observation editing.
 3. **Multiplatform Video and Audio Extension Delivery**: Native hardware-accelerated playback engines, automatic on-device video frame thumbnail and duration extraction, and vernacular radio-style audio guides.
 4. **Agro-Climatic Intelligence**: Live soil moisture indicators, precipitation probability forecasts, and regional agricultural commodity price tickers.
@@ -140,7 +140,7 @@ AgriPulse adheres strictly to **Clean Architecture** principles and **unidirecti
 | **Agronomic Risk Engine** | Pure Kotlin | - | - | - | **100%** |
 | **Networking & Gemini AI** | Ktor Client | CIO Engine | CIO Engine | Browser Fetch | **98%** |
 | **Dependency Injection** | Koin Multiplatform | - | - | - | **100%** |
-| **Video Playback Engine** | Interface / API | Media3 ExoPlayer | AWT / System Engine | HTML5 Video | **95%** |
+| **Video Playback Engine** | ComposeMediaPlayer + custom Compose controls | Media3 (via ComposeMediaPlayer), YouTube embed | ComposeMediaPlayer, FFmpeg (JavaCV) + yt-dlp for YouTube | HTML5 video, YouTube embed | **95%** |
 | **Video Metadata & Thumbnail Extraction** | Interface / API | MediaMetadataRetriever | AWT Dialog | Canvas / FileReader | **95%** |
 | **Authentication & Cloud Storage** | Firebase Multiplatform | Google Play Services | Firebase KMP | Firebase KMP | **98%** |
 | **Settings & Local Cache** | Multiplatform Settings | SharedPreferences | Java Preferences | LocalStorage | **99%** |
@@ -150,23 +150,24 @@ AgriPulse adheres strictly to **Clean Architecture** principles and **unidirecti
 
 ## 6. Multiplatform Innovation Highlights (`expect` / `actual`)
 
-### A. Hardware-Accelerated Video Playback Engine (`NativeVideoPlayer`)
-Agricultural visual demonstrations require fluid video playback without flickering or dropped frames on constrained mobile hardware:
-- **Android**: Backed by `androidx.media3:media3-exoplayer` using `TextureView` surface rendering with hardware acceleration, adaptive HLS/DASH streaming, and instant frame caching.
-- **Persistent Underlying Thumbnail**: In both feed items (`PostItem`) and creator studio previews (`LiveMediaPreviewCard`), the extracted thumbnail remains rendered underneath the player surface. This prevents black flashes and gaps while the ExoPlayer instance initializes and buffers.
-- **Desktop & Web**: Employs desktop media handlers and HTML5 video tags while preserving aspect ratios and transport controls.
+### A. Shared Video Player with Custom Controls (`NativeVideoPlayer`)
+Extension videos have to start fast, seek cleanly and look the same on every platform:
+- **One player, one look**: direct video files play through [ComposeMediaPlayer](https://github.com/kdroidFilter/ComposeMediaPlayer) on Android and desktop. The controls are AgriPulse's own Compose UI in `commonMain`: play and pause, skip 10 seconds, mute, full screen, and a progress bar that thickens while you drag it and shows the target time.
+- **YouTube guides**: Android and the web use the privacy-enhanced YouTube embed. Desktop resolves the 720p H.264 and AAC streams with yt-dlp and decodes them with FFmpeg (JavaCV) straight into Skia images, behind the same controls. Streams for the guide list are resolved in the background, so a guide starts almost at once.
+- **Web**: Compose draws on a single canvas, so the browser's own `<video>` element (or the YouTube embed) sits on top of it and follows the composable's bounds. This avoids the CORS requirement that canvas-based playback puts on video hosts such as Firebase Storage.
+- **One thing at a time**: `PlaybackCoordinator` makes sure only one player makes sound. Starting a video pauses the audio guide, and starting audio pauses the video.
+- **Persistent Underlying Thumbnail**: in feed items (`PostItem`) and creator studio previews (`LiveMediaPreviewCard`), the extracted thumbnail stays underneath the player surface, so there are no black flashes while the video buffers.
 
 ```kotlin
-// commonMain declaration
+// commonMain: one entry point, platform players only where a platform needs its own
 @Composable
-expect fun NativeVideoPlayer(
-    url: String,
-    modifier: Modifier = Modifier,
-    autoPlay: Boolean = true,
-    isPlaying: Boolean = true,
-    onPlaybackEnded: () -> Unit = {}
-)
+fun NativeVideoPlayer(url: String, modifier: Modifier = Modifier, autoPlay: Boolean = true)
+
+@Composable
+expect fun PlatformYouTubePlayer(url: String, modifier: Modifier, autoPlay: Boolean)
 ```
+
+The desktop app also keeps its Firebase session in the user's AgriPulse data folder (`%LOCALAPPDATA%\AgriPulse` on Windows), so people stay signed in between launches.
 
 ### B. On-Device Video Frame & Duration Extraction (`VideoPicker`)
 When a farmer records a field observation or an extension officer publishes a video guide:
@@ -353,7 +354,7 @@ service firebase.storage {
 
 ## 8. Google Gemini AI Configuration
 
-AgriPulse talks to Google Gemini 2.5 Flash through a small server proxy (`api/gemini.js`, a Vercel serverless function). The apps send their prompt to the proxy, and the proxy adds the API key and forwards the request to Gemini. The key never ships inside the Android, desktop or web builds, and it is never committed to this repository.
+AgriPulse talks to Google Gemini 3.5 Flash through a small server proxy (`api/gemini.js`, a Vercel serverless function). The apps send their prompt to the proxy, and the proxy adds the API key and forwards the request to Gemini. The key never ships inside the Android, desktop or web builds, and it is never committed to this repository.
 
 ### Configuration
 1. Create a Gemini API key in Google AI Studio and restrict it to the Generative Language API.

@@ -49,9 +49,14 @@ actual fun PlatformYouTubePlayer(
     val overlay = remember(cleanUrl, autoPlay) { createOverlay(cleanUrl, autoPlay) }
 
     DisposableEffect(overlay) {
-        overlay?.let { document.body?.appendChild(it) }
+        overlay?.let { element ->
+            document.body?.appendChild(element)
+            // Opening a video pauses whatever else is playing; other players can pause this one.
+            PlaybackCoordinator.onStarted(element) { pauseOverlay(element) }
+        }
         onDispose {
             overlay?.let { element ->
+                PlaybackCoordinator.onReleased(element)
                 (element.firstElementChild as? HTMLVideoElement)?.pause()
                 element.remove()
             }
@@ -82,7 +87,7 @@ private fun createOverlay(url: String, autoPlay: Boolean): HTMLElement? {
     val youtubeId = extractYouTubeId(url)
     val media: HTMLElement = if (youtubeId != null) {
         (document.createElement("iframe") as HTMLIFrameElement).apply {
-            src = "https://www.youtube-nocookie.com/embed/$youtubeId?playsinline=1&rel=0" +
+            src = "https://www.youtube-nocookie.com/embed/$youtubeId?playsinline=1&rel=0&enablejsapi=1" +
                 if (autoPlay) "&autoplay=1&mute=1" else ""
             setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen")
             setAttribute("allowfullscreen", "true")
@@ -102,6 +107,9 @@ private fun createOverlay(url: String, autoPlay: Boolean): HTMLElement? {
                 muted = true
                 autoplay = true
             }
+            addEventListener("play", {
+                PlaybackCoordinator.onStarted(container) { pauseOverlay(container) }
+            })
             style.setProperty("object-fit", "contain")
             style.backgroundColor = "#0B1320"
         }
@@ -110,6 +118,17 @@ private fun createOverlay(url: String, autoPlay: Boolean): HTMLElement? {
     media.style.height = "100%"
     container.appendChild(media)
     return container
+}
+
+/** Pauses the overlay's video: the element directly, or a YouTube embed through its JS API. */
+private fun pauseOverlay(container: HTMLElement) {
+    when (val media = container.firstElementChild) {
+        is HTMLVideoElement -> media.pause()
+        is HTMLIFrameElement -> media.contentWindow?.postMessage(
+            "{\"event\":\"command\",\"func\":\"pauseVideo\",\"args\":\"\"}",
+            "https://www.youtube-nocookie.com"
+        )
+    }
 }
 
 /** Converts Compose window pixels to CSS pixels relative to the page and moves the overlay. */
@@ -135,3 +154,5 @@ private fun place(element: HTMLElement, bounds: Rect) {
 
 /** Android and the web stream YouTube through its own player, so there is nothing to warm up. */
 actual fun prefetchVideo(url: String) = Unit
+
+internal actual val platformPlaysDirectVideo: Boolean = true
