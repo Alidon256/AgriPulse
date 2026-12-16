@@ -63,6 +63,8 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor)
             implementation(libs.navigation.compose)
+            // Cross-platform audio and video playback; the player UI is AgriPulse's own.
+            implementation("io.github.kdroidfilter:composemediaplayer:0.11.4")
             implementation(libs.firebase.auth)
             implementation(libs.firebase.firestore)
             implementation(libs.firebase.storage)

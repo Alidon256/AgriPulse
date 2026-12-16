@@ -1,5 +1,12 @@
 package org.vaulture.project.features.home.presentation.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -733,7 +740,8 @@ fun DashboardWebLayout(
     }.collectAsState(initial = emptyList())
 
     var activeVideo by remember { mutableStateOf<FarmerVideoGuide?>(null) }
-    var isRightPaneCollapsed by remember { mutableStateOf(false) }
+    // null = follow the window width; true/false = the user's own choice, kept across screens.
+    var userCollapsedVault by rememberSaveable { mutableStateOf<Boolean?>(null) }
 
     if (activeVideo != null) {
         VideoGuidePlayerDialog(
@@ -742,6 +750,13 @@ fun DashboardWebLayout(
         )
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val isRightPaneCollapsed = userCollapsedVault ?: (maxWidth < VAULT_AUTO_COLLAPSE_WIDTH)
+    val leftPaneWidth = if (maxWidth < 1100.dp) 300.dp else 360.dp
+    val vaultWidth by animateDpAsState(
+        targetValue = if (isRightPaneCollapsed) 56.dp else 340.dp,
+        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+    )
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -750,7 +765,7 @@ fun DashboardWebLayout(
         LazyColumn(
             modifier = Modifier
                 .fillMaxHeight()
-                .weight(0.3f)
+                .width(leftPaneWidth)
                 .padding(vertical = 8.dp, horizontal = 16.dp)
                 .background(MaterialTheme.colorScheme.background),
             verticalArrangement = Arrangement.spacedBy(24.dp)
@@ -835,7 +850,7 @@ fun DashboardWebLayout(
         VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
         LazyColumn(
-            modifier = Modifier.weight(if (isRightPaneCollapsed) 0.67f else 0.4f),
+            modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             item {
@@ -993,17 +1008,18 @@ fun DashboardWebLayout(
         }
         VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
+        Box(Modifier.fillMaxHeight().width(vaultWidth).clipToBounds()) {
         if (isRightPaneCollapsed) {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(52.dp)
+                    .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                     .padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 IconButton(
-                    onClick = { isRightPaneCollapsed = false }
+                    onClick = { userCollapsedVault = false }
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -1023,7 +1039,7 @@ fun DashboardWebLayout(
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .weight(0.3f)
+                    .requiredWidth(340.dp)
                     .verticalScroll(rememberScrollState())
                     .background(MaterialTheme.colorScheme.background)
                     .padding(24.dp),
@@ -1041,7 +1057,7 @@ fun DashboardWebLayout(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
-                        onClick = { isRightPaneCollapsed = true },
+                        onClick = { userCollapsedVault = true },
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
@@ -1085,8 +1101,12 @@ fun DashboardWebLayout(
                 Spacer(Modifier.padding(vertical = 60.dp))
             }
         }
+        }
+    }
     }
 }
+
+private val VAULT_AUTO_COLLAPSE_WIDTH = 1200.dp
 
 
 @Composable

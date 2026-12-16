@@ -60,7 +60,7 @@ private fun extractYouTubeId(url: String): String? {
 }
 
 @Composable
-actual fun NativeVideoPlayer(
+actual fun PlatformYouTubePlayer(
     url: String,
     modifier: Modifier,
     autoPlay: Boolean
@@ -78,7 +78,14 @@ actual fun NativeVideoPlayer(
     }
     DisposableEffect(engine) {
         engine.start(autoPlay)
-        onDispose { engine.release() }
+        onDispose {
+            PlaybackCoordinator.onReleased(engine)
+            engine.release()
+        }
+    }
+    val enginePlaying by engine.isPlaying.collectAsState()
+    LaunchedEffect(enginePlaying) {
+        if (enginePlaying) PlaybackCoordinator.onStarted(engine) { engine.pause() }
     }
 
     var isFullscreen by remember { mutableStateOf(false) }
@@ -303,22 +310,18 @@ private fun PlayerControls(
 
 @Composable
 private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val max = durationMs.coerceAtLeast(1L).toFloat()
-    Slider(
-        value = (dragValue ?: positionMs.toFloat()).coerceIn(0f, max),
-        onValueChange = { dragValue = it },
-        onValueChangeFinished = {
-            dragValue?.let { onSeek(it.toLong()) }
-            dragValue = null
+    val duration = durationMs.coerceAtLeast(1L)
+    var pendingFraction by remember { mutableStateOf<Float?>(null) }
+    ScrubBar(
+        fraction = positionMs.toFloat() / duration,
+        durationSeconds = durationMs / 1000.0,
+        onScrubStart = {},
+        onScrub = { pendingFraction = it },
+        onScrubEnd = {
+            pendingFraction?.let { onSeek((it * duration).toLong()) }
+            pendingFraction = null
         },
-        valueRange = 0f..max,
-        colors = SliderDefaults.colors(
-            thumbColor = YouTubeRed,
-            activeTrackColor = YouTubeRed,
-            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-        ),
-        modifier = Modifier.fillMaxWidth().height(24.dp)
+        accent = YouTubeRed
     )
 }
 
@@ -352,4 +355,8 @@ private fun openInBrowser(url: String) {
     } catch (e: Exception) {
         System.err.println("Failed to open browser: ${e.message}")
     }
+}
+
+actual fun prefetchVideo(url: String) {
+    extractYouTubeId(url.trim())?.let(YouTubeStreamResolver::prefetch)
 }

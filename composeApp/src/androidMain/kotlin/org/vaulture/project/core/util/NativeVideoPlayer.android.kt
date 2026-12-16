@@ -49,7 +49,7 @@ private fun extractYouTubeId(url: String): String? {
 
 @OptIn(UnstableApi::class)
 @Composable
-actual fun NativeVideoPlayer(
+actual fun PlatformYouTubePlayer(
     url: String,
     modifier: Modifier,
     autoPlay: Boolean
@@ -221,3 +221,6 @@ actual fun NativeVideoPlayer(
         }
     }
 }
+
+/** Android and the web stream YouTube through its own player, so there is nothing to warm up. */
+actual fun prefetchVideo(url: String) = Unit

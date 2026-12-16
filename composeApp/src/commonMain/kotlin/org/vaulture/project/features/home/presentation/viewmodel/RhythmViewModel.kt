@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.vaulture.project.core.util.KmpAudioPlayer
+import org.vaulture.project.core.util.PlaybackCoordinator
 import org.vaulture.project.data.repos.SearchContext
 import org.vaulture.project.features.home.domain.model.RhythmTrack
 import org.vaulture.project.features.home.domain.repository.RhythmRepository
@@ -30,6 +31,11 @@ data class RhythmUiState(
     val error: String? = null
 )
 
+/** The track loaded in the shared audio player, so every screen shows the same details. */
+private object NowPlaying {
+    val track = MutableStateFlow<RhythmTrack?>(null)
+}
+
 class RhythmViewModel(
     private val rhythmRepository: RhythmRepository,
     val audioPlayer: KmpAudioPlayer
@@ -40,9 +46,18 @@ class RhythmViewModel(
     private val _searchSuggestions = MutableStateFlow<List<RhythmTrack>>(emptyList())
     val searchSuggestions: StateFlow<List<RhythmTrack>> = _searchSuggestions.asStateFlow()
 
+    private var pendingTrackId: String? = null
+
     init {
         observeAudioPlayer()
+        observeNowPlaying()
         loadTracks()
+    }
+
+    private fun observeNowPlaying() {
+        NowPlaying.track
+            .onEach { playing -> _uiState.update { it.copy(currentTrack = playing) } }
+            .launchIn(viewModelScope)
     }
 
     private fun observeAudioPlayer() {
@@ -67,6 +82,12 @@ class RhythmViewModel(
         rhythmRepository.getTracksStream()
             .onEach { trackList ->
                 _uiState.update { it.copy(tracks = trackList, isTracksLoading = false) }
+                pendingTrackId?.let { id ->
+                    if (trackList.any { it.id == id }) {
+                        pendingTrackId = null
+                        loadTrackById(id)
+                    }
+                }
             }
             .catch { e ->
                 _uiState.update { it.copy(isTracksLoading = false, error = e.message) }
@@ -107,10 +128,15 @@ class RhythmViewModel(
     }
 
     fun togglePlayPause() {
-        if (_uiState.value.isPlaying) {
-            audioPlayer.pause()
-        } else {
-            _uiState.value.currentTrack?.let { playTrack(it) }
+        val current = _uiState.value.currentTrack ?: return
+        when {
+            _uiState.value.isPlaying -> audioPlayer.pause()
+            NowPlaying.track.value?.id == current.id -> {
+                // Same track is loaded: resume where it stopped instead of starting over.
+                PlaybackCoordinator.onStarted(audioPlayer) { audioPlayer.pause() }
+                audioPlayer.resume()
+            }
+            else -> playTrack(current)
         }
     }
 
@@ -118,7 +144,9 @@ class RhythmViewModel(
 
     fun closePlayer() {
         audioPlayer.stop()
-        _uiState.update { it.copy(currentTrack = null, isPlaying = false, progress = 0) }
+        NowPlaying.track.value = null
+        PlaybackCoordinator.onReleased(audioPlayer)
+        _uiState.update { it.copy(isPlaying = false, progress = 0) }
     }
 
     fun seekTo(positionMs: Long) {
@@ -126,13 +154,19 @@ class RhythmViewModel(
     }
 
     fun loadTrackById(trackId: String) {
-        val existingTrack = _uiState.value.tracks.find { it.id == trackId }
-        if (existingTrack != null) {
-            _uiState.update { it.copy(currentTrack = existingTrack) }
-            if (audioPlayer.isPlaying.value == false || _uiState.value.currentTrack?.id != trackId) {
-                playTrack(existingTrack)
-            }
+        val nowPlaying = NowPlaying.track.value
+        if (nowPlaying?.id == trackId) {
+            // Already loaded in the shared player: show its details without restarting it.
+            _uiState.update { it.copy(currentTrack = nowPlaying) }
+            return
         }
+        val existingTrack = _uiState.value.tracks.find { it.id == trackId }
+        if (existingTrack == null) {
+            // Tracks are still loading; play this one as soon as the list arrives.
+            pendingTrackId = trackId
+            return
+        }
+        playTrack(existingTrack)
     }
 
     fun playTrack(track: RhythmTrack) {
@@ -145,6 +179,8 @@ class RhythmViewModel(
 
         val url = track.previewUrl.ifBlank { track.previewUrl }
         if (url.isNotBlank()) {
+            NowPlaying.track.value = track
+            PlaybackCoordinator.onStarted(audioPlayer) { audioPlayer.pause() }
             audioPlayer.play(url, track.title, track.artist)
         }
     }

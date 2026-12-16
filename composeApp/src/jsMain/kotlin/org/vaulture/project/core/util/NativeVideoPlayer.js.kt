@@ -40,7 +40,7 @@ private fun extractYouTubeId(url: String): String? {
  * composable's on-screen bounds, so playback, controls and fullscreen are the browser's own.
  */
 @Composable
-actual fun NativeVideoPlayer(
+actual fun PlatformYouTubePlayer(
     url: String,
     modifier: Modifier,
     autoPlay: Boolean
@@ -132,3 +132,6 @@ private fun place(element: HTMLElement, bounds: Rect) {
         this.height = "${height}px"
     }
 }
+
+/** Android and the web stream YouTube through its own player, so there is nothing to warm up. */
+actual fun prefetchVideo(url: String) = Unit

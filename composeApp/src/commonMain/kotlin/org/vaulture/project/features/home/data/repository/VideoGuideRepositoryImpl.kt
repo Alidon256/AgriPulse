@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import org.vaulture.project.core.util.prefetchVideo
 import org.vaulture.project.features.home.domain.model.FarmerVideoGuide
 import org.vaulture.project.features.home.domain.repository.VideoGuideRepository
 
@@ -30,6 +32,7 @@ class VideoGuideRepositoryImpl(
                     }
                 }
             }
+            .onEach { guides -> guides.forEach { prefetchVideo(it.videoUrl) } }
             .catch {
                 emit(emptyList())
             }
