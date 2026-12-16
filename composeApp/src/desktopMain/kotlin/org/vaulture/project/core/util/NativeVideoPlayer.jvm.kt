@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
-import coil3.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,10 +21,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.rememberWindowState
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import org.vaulture.project.core.theme.PoppinsTypography
 import java.awt.Desktop
@@ -57,23 +66,90 @@ actual fun NativeVideoPlayer(
     autoPlay: Boolean
 ) {
     val cleanUrl = url.trim()
-    val youtubeId = remember(cleanUrl) { extractYouTubeId(cleanUrl) }
-    when {
-        cleanUrl.isBlank() -> Box(modifier.background(Color.Black).clip(RoundedCornerShape(12.dp)))
-        youtubeId != null -> YouTubeLaunchCard(youtubeId, modifier)
-        else -> DesktopVideoPlayer(cleanUrl, modifier, autoPlay)
+    if (cleanUrl.isBlank()) {
+        Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black))
+        return
     }
-}
-
-/** Plays direct video files in Compose with YouTube style controls. */
-@Composable
-private fun DesktopVideoPlayer(url: String, modifier: Modifier, autoPlay: Boolean) {
-    val engine = remember(url) { DesktopVideoEngine(url) }
+    val youtubeId = remember(cleanUrl) { extractYouTubeId(cleanUrl) }
+    val engine = remember(cleanUrl) {
+        DesktopVideoEngine {
+            if (youtubeId != null) YouTubeStreamResolver.resolve(youtubeId) else VideoSource(cleanUrl)
+        }
+    }
     DisposableEffect(engine) {
         engine.start(autoPlay)
         onDispose { engine.release() }
     }
 
+    var isFullscreen by remember { mutableStateOf(false) }
+    val thumbnail = youtubeId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+
+    if (isFullscreen) {
+        Box(
+            modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Playing in full screen", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+        }
+        FullscreenPlayerWindow(engine, thumbnail, youtubeId) { isFullscreen = false }
+    } else {
+        PlayerSurface(
+            engine = engine,
+            thumbnailUrl = thumbnail,
+            youtubeId = youtubeId,
+            isFullscreen = false,
+            onToggleFullscreen = { isFullscreen = true },
+            modifier = modifier.clip(RoundedCornerShape(12.dp))
+        )
+    }
+}
+
+@Composable
+private fun FullscreenPlayerWindow(
+    engine: DesktopVideoEngine,
+    thumbnailUrl: String?,
+    youtubeId: String?,
+    onExit: () -> Unit
+) {
+    val state = rememberWindowState(placement = WindowPlacement.Fullscreen)
+    Window(
+        onCloseRequest = onExit,
+        state = state,
+        title = "AgriPulse video",
+        undecorated = true,
+        onKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown) return@Window false
+            when (event.key) {
+                Key.Escape -> { onExit(); true }
+                Key.Spacebar -> { engine.togglePlay(); true }
+                Key.DirectionRight -> { engine.seekBy(SKIP_MS); true }
+                Key.DirectionLeft -> { engine.seekBy(-SKIP_MS); true }
+                Key.M -> { engine.toggleMute(); true }
+                else -> false
+            }
+        }
+    ) {
+        PlayerSurface(
+            engine = engine,
+            thumbnailUrl = thumbnailUrl,
+            youtubeId = youtubeId,
+            isFullscreen = true,
+            onToggleFullscreen = onExit,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+/** The picture plus YouTube style controls; used inline and in the full screen window. */
+@Composable
+private fun PlayerSurface(
+    engine: DesktopVideoEngine,
+    thumbnailUrl: String?,
+    youtubeId: String?,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier
+) {
     val frame by engine.frame.collectAsState()
     val position by engine.positionMs.collectAsState()
     val duration by engine.durationMs.collectAsState()
@@ -97,24 +173,21 @@ private fun DesktopVideoPlayer(url: String, modifier: Modifier, autoPlay: Boolea
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
             .background(Color.Black)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 if (controlsVisible) controlsVisible = false else poke()
             },
         contentAlignment = Alignment.Center
     ) {
-        frame?.let {
-            Image(
-                bitmap = it,
-                contentDescription = "Video",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
+        val current = frame
+        if (current != null) {
+            Image(current, "Video", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        } else if (thumbnailUrl != null) {
+            AsyncImage(thumbnailUrl, "Video thumbnail", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
 
         when {
-            error != null -> Text(error.orEmpty(), color = Color.White, style = PoppinsTypography().bodyMedium)
+            error != null -> PlaybackError(youtubeId)
             isBuffering && isPlaying -> CircularProgressIndicator(color = YouTubeRed, modifier = Modifier.size(48.dp))
         }
 
@@ -127,13 +200,29 @@ private fun DesktopVideoPlayer(url: String, modifier: Modifier, autoPlay: Boolea
             PlayerControls(
                 isPlaying = isPlaying,
                 isMuted = isMuted,
+                isFullscreen = isFullscreen,
                 positionMs = position,
                 durationMs = duration,
                 onTogglePlay = { engine.togglePlay(); poke() },
                 onSkip = { delta -> engine.seekBy(delta); poke() },
                 onSeek = { ms -> engine.seekTo(ms); poke() },
-                onToggleMute = { engine.toggleMute(); poke() }
+                onToggleMute = { engine.toggleMute(); poke() },
+                onToggleFullscreen = onToggleFullscreen
             )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackError(youtubeId: String?) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("This video could not be played", color = Color.White, style = PoppinsTypography().bodyMedium)
+        if (youtubeId != null) {
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = { openInBrowser("https://www.youtube.com/watch?v=$youtubeId") },
+                colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed)
+            ) { Text("Open on YouTube") }
         }
     }
 }
@@ -142,12 +231,14 @@ private fun DesktopVideoPlayer(url: String, modifier: Modifier, autoPlay: Boolea
 private fun PlayerControls(
     isPlaying: Boolean,
     isMuted: Boolean,
+    isFullscreen: Boolean,
     positionMs: Long,
     durationMs: Long,
     onTogglePlay: () -> Unit,
     onSkip: (Long) -> Unit,
     onSeek: (Long) -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    onToggleFullscreen: () -> Unit
 ) {
     Box(
         Modifier
@@ -197,6 +288,13 @@ private fun PlayerControls(
                         tint = Color.White
                     )
                 }
+                IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        contentDescription = if (isFullscreen) "Exit full screen" else "Full screen",
+                        tint = Color.White
+                    )
+                }
             }
             SeekBar(positionMs, durationMs, onSeek)
         }
@@ -225,12 +323,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
 }
 
 @Composable
-private fun RoundIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    size: androidx.compose.ui.unit.Dp,
-    onClick: () -> Unit
-) {
+private fun RoundIconButton(icon: ImageVector, description: String, size: Dp, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(size)
@@ -251,53 +344,12 @@ private fun formatTime(ms: Long): String {
     return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:$seconds" else "$minutes:$seconds"
 }
 
-/** YouTube streams cannot be decoded directly, so YouTube links open in the system browser. */
-@Composable
-private fun YouTubeLaunchCard(videoId: String, modifier: Modifier) {
-    val watchUrl = "https://www.youtube.com/watch?v=$videoId"
-    val openVideo: () -> Unit = {
-        try {
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(URI(watchUrl))
-            }
-        } catch (e: Exception) {
-            System.err.println("Failed to open YouTube video: ${e.message}")
+private fun openInBrowser(url: String) {
+    try {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            Desktop.getDesktop().browse(URI(url))
         }
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black)
-            .clickable(onClick = openVideo),
-        contentAlignment = Alignment.Center
-    ) {
-        AsyncImage(
-            model = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            contentDescription = "Video thumbnail",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
-        Box(
-            modifier = Modifier
-                .size(width = 68.dp, height = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(YouTubeRed),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = "Play on YouTube", tint = Color.White, modifier = Modifier.size(32.dp))
-        }
-        Text(
-            text = "Opens on YouTube",
-            color = Color.White,
-            fontSize = 12.sp,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(10.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.Black.copy(alpha = 0.6f))
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        )
+    } catch (e: Exception) {
+        System.err.println("Failed to open browser: ${e.message}")
     }
 }
