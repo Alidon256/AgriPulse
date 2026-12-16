@@ -13,6 +13,19 @@ val javaFxClassifier: String = run {
     }
 }
 
+// FFmpeg (through JavaCV) decodes desktop video; only the natives for the building OS are bundled.
+val javaCppVersion = "1.5.10"
+val ffmpegVersion = "6.1.1-1.5.10"
+val javaCppPlatform: String = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arm = System.getProperty("os.arch").lowercase().contains("aarch64")
+    when {
+        os.contains("win") -> "windows-x86_64"
+        os.contains("mac") -> if (arm) "macosx-arm64" else "macosx-x86_64"
+        else -> if (arm) "linux-arm64" else "linux-x86_64"
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidApplication)
@@ -93,6 +106,11 @@ kotlin {
                 listOf("base", "graphics", "controls", "media", "swing").forEach { module ->
                     implementation("org.openjfx:javafx-$module:$javaFxVersion:$javaFxClassifier")
                 }
+                implementation("org.bytedeco:javacv:$javaCppVersion") { isTransitive = false }
+                implementation("org.bytedeco:javacpp:$javaCppVersion")
+                implementation("org.bytedeco:javacpp:$javaCppVersion:$javaCppPlatform")
+                implementation("org.bytedeco:ffmpeg:$ffmpegVersion")
+                implementation("org.bytedeco:ffmpeg:$ffmpegVersion:$javaCppPlatform")
             }
         }
 

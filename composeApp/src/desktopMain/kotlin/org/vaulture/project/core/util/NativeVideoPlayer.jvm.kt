@@ -1,40 +1,39 @@
 package org.vaulture.project.core.util
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import javafx.embed.swing.JFXPanel
-import javafx.geometry.Insets
-import javafx.geometry.Pos
-import javafx.scene.Scene
-import javafx.scene.control.Button
-import javafx.scene.control.Label
-import javafx.scene.control.Slider
-import javafx.scene.layout.BorderPane
-import javafx.scene.layout.HBox
-import javafx.scene.layout.Priority
-import javafx.scene.layout.StackPane
-import javafx.scene.media.Media
-import javafx.scene.media.MediaPlayer
-import javafx.scene.media.MediaView
-import javafx.util.Duration
+import kotlinx.coroutines.delay
 import org.vaulture.project.core.theme.PoppinsTypography
 import java.awt.Desktop
 import java.net.URI
+
+private const val CONTROLS_HIDE_DELAY_MS = 3_000L
+private const val SKIP_MS = 10_000L
+private val YouTubeRed = Color(0xFFFF0033)
 
 private fun extractYouTubeId(url: String): String? {
     if (url.isBlank()) return null
@@ -60,109 +59,202 @@ actual fun NativeVideoPlayer(
     val cleanUrl = url.trim()
     val youtubeId = remember(cleanUrl) { extractYouTubeId(cleanUrl) }
     when {
-        cleanUrl.isBlank() -> Box(modifier.background(Color(0xFF0B1320)).clip(RoundedCornerShape(12.dp)))
-        youtubeId != null -> YouTubeLaunchCard("https://www.youtube.com/watch?v=$youtubeId", modifier)
-        else -> JavaFxVideoPlayer(cleanUrl, modifier, autoPlay)
+        cleanUrl.isBlank() -> Box(modifier.background(Color.Black).clip(RoundedCornerShape(12.dp)))
+        youtubeId != null -> YouTubeLaunchCard(youtubeId, modifier)
+        else -> DesktopVideoPlayer(cleanUrl, modifier, autoPlay)
     }
 }
 
-/** Plays direct video files (MP4/H.264, HLS) inside the window with JavaFX media. */
+/** Plays direct video files in Compose with YouTube style controls. */
 @Composable
-private fun JavaFxVideoPlayer(url: String, modifier: Modifier, autoPlay: Boolean) {
-    val controller = remember(url) { DesktopVideoController(url, autoPlay) }
-    DisposableEffect(controller) {
-        onDispose { controller.release() }
+private fun DesktopVideoPlayer(url: String, modifier: Modifier, autoPlay: Boolean) {
+    val engine = remember(url) { DesktopVideoEngine(url) }
+    DisposableEffect(engine) {
+        engine.start(autoPlay)
+        onDispose { engine.release() }
     }
-    SwingPanel(
-        modifier = modifier.clip(RoundedCornerShape(12.dp)),
-        factory = {
-            JavaFxRuntime.ensureStarted()
-            JFXPanel().also { panel -> JavaFxRuntime.runLater { controller.attach(panel) } }
+
+    val frame by engine.frame.collectAsState()
+    val position by engine.positionMs.collectAsState()
+    val duration by engine.durationMs.collectAsState()
+    val isPlaying by engine.isPlaying.collectAsState()
+    val isBuffering by engine.isBuffering.collectAsState()
+    val isMuted by engine.isMuted.collectAsState()
+    val error by engine.error.collectAsState()
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    var interactionTick by remember { mutableStateOf(0) }
+    LaunchedEffect(interactionTick, isPlaying) {
+        if (isPlaying) {
+            delay(CONTROLS_HIDE_DELAY_MS)
+            controlsVisible = false
         }
+    }
+    val poke: () -> Unit = {
+        controlsVisible = true
+        interactionTick++
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                if (controlsVisible) controlsVisible = false else poke()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        frame?.let {
+            Image(
+                bitmap = it,
+                contentDescription = "Video",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        when {
+            error != null -> Text(error.orEmpty(), color = Color.White, style = PoppinsTypography().bodyMedium)
+            isBuffering && isPlaying -> CircularProgressIndicator(color = YouTubeRed, modifier = Modifier.size(48.dp))
+        }
+
+        AnimatedVisibility(
+            visible = controlsVisible && error == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlayerControls(
+                isPlaying = isPlaying,
+                isMuted = isMuted,
+                positionMs = position,
+                durationMs = duration,
+                onTogglePlay = { engine.togglePlay(); poke() },
+                onSkip = { delta -> engine.seekBy(delta); poke() },
+                onSeek = { ms -> engine.seekTo(ms); poke() },
+                onToggleMute = { engine.toggleMute(); poke() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerControls(
+    isPlaying: Boolean,
+    isMuted: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onTogglePlay: () -> Unit,
+    onSkip: (Long) -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleMute: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.45f),
+                    0.35f to Color.Transparent,
+                    0.65f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.7f)
+                )
+            )
+    ) {
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalArrangement = Arrangement.spacedBy(32.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RoundIconButton(Icons.Default.Replay10, "Back 10 seconds", 48.dp) { onSkip(-SKIP_MS) }
+            RoundIconButton(
+                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                if (isPlaying) "Pause" else "Play",
+                64.dp,
+                onTogglePlay
+            )
+            RoundIconButton(Icons.Default.Forward10, "Forward 10 seconds", 48.dp) { onSkip(SKIP_MS) }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${formatTime(positionMs)} / ${formatTime(durationMs)}",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onToggleMute, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = if (isMuted) "Unmute" else "Mute",
+                        tint = Color.White
+                    )
+                }
+            }
+            SeekBar(positionMs, durationMs, onSeek)
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    val max = durationMs.coerceAtLeast(1L).toFloat()
+    Slider(
+        value = (dragValue ?: positionMs.toFloat()).coerceIn(0f, max),
+        onValueChange = { dragValue = it },
+        onValueChangeFinished = {
+            dragValue?.let { onSeek(it.toLong()) }
+            dragValue = null
+        },
+        valueRange = 0f..max,
+        colors = SliderDefaults.colors(
+            thumbColor = YouTubeRed,
+            activeTrackColor = YouTubeRed,
+            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+        ),
+        modifier = Modifier.fillMaxWidth().height(24.dp)
     )
 }
 
-private class DesktopVideoController(private val url: String, private val autoPlay: Boolean) {
-    private var player: MediaPlayer? = null
-    private var released = false
-
-    fun attach(panel: JFXPanel) {
-        if (released) return
-        val mediaPlayer = try {
-            MediaPlayer(Media(url))
-        } catch (e: Exception) {
-            panel.scene = Scene(StackPane(Label("This video format cannot be played on desktop")))
-            System.err.println("NativeVideoPlayer: cannot open video: ${e.message}")
-            return
-        }
-        player = mediaPlayer
-
-        val view = MediaView(mediaPlayer).apply { isPreserveRatio = true }
-        val videoArea = StackPane(view).apply { style = "-fx-background-color: #0B1320;" }
-        view.fitWidthProperty().bind(videoArea.widthProperty())
-        view.fitHeightProperty().bind(videoArea.heightProperty())
-
-        val playButton = Button("Play").apply { minWidth = 64.0 }
-        val seekBar = Slider(0.0, 1.0, 0.0)
-        val timeLabel = Label("0:00").apply { style = "-fx-text-fill: white;" }
-        HBox.setHgrow(seekBar, Priority.ALWAYS)
-
-        playButton.setOnAction {
-            if (mediaPlayer.status == MediaPlayer.Status.PLAYING) mediaPlayer.pause() else mediaPlayer.play()
-        }
-        videoArea.setOnMouseClicked { playButton.fire() }
-        mediaPlayer.setOnPlaying { playButton.text = "Pause" }
-        mediaPlayer.setOnPaused { playButton.text = "Play" }
-        mediaPlayer.setOnEndOfMedia {
-            mediaPlayer.pause()
-            mediaPlayer.seek(Duration.ZERO)
-        }
-        mediaPlayer.setOnReady { seekBar.max = mediaPlayer.totalDuration.toSeconds().coerceAtLeast(1.0) }
-        mediaPlayer.currentTimeProperty().addListener { _, _, now ->
-            if (!seekBar.isValueChanging) seekBar.value = now.toSeconds()
-            timeLabel.text = formatSeconds(now.toSeconds())
-        }
-        seekBar.valueChangingProperty().addListener { _, _, changing ->
-            if (!changing) mediaPlayer.seek(Duration.seconds(seekBar.value))
-        }
-        seekBar.setOnMouseReleased { mediaPlayer.seek(Duration.seconds(seekBar.value)) }
-        mediaPlayer.setOnError {
-            System.err.println("NativeVideoPlayer: playback error: ${mediaPlayer.error?.message}")
-        }
-
-        val controls = HBox(10.0, playButton, seekBar, timeLabel).apply {
-            alignment = Pos.CENTER_LEFT
-            padding = Insets(6.0, 10.0, 6.0, 10.0)
-            style = "-fx-background-color: rgba(0,0,0,0.75);"
-        }
-        val root = BorderPane(videoArea).apply {
-            bottom = controls
-            style = "-fx-background-color: #0B1320;"
-        }
-        panel.scene = Scene(root)
-        if (autoPlay) mediaPlayer.play()
-    }
-
-    fun release() {
-        released = true
-        JavaFxRuntime.runLater {
-            player?.let {
-                it.stop()
-                it.dispose()
-            }
-            player = null
-        }
-    }
-
-    private fun formatSeconds(seconds: Double): String {
-        val total = seconds.toInt().coerceAtLeast(0)
-        return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+@Composable
+private fun RoundIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(size * 0.6f))
     }
 }
 
-/** YouTube cannot be decoded by JavaFX, so YouTube links open in the system browser. */
+private fun formatTime(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val seconds = (total % 60).toString().padStart(2, '0')
+    return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:$seconds" else "$minutes:$seconds"
+}
+
+/** YouTube streams cannot be decoded directly, so YouTube links open in the system browser. */
 @Composable
-private fun YouTubeLaunchCard(watchUrl: String, modifier: Modifier) {
+private fun YouTubeLaunchCard(videoId: String, modifier: Modifier) {
+    val watchUrl = "https://www.youtube.com/watch?v=$videoId"
     val openVideo: () -> Unit = {
         try {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
@@ -175,42 +267,37 @@ private fun YouTubeLaunchCard(watchUrl: String, modifier: Modifier) {
 
     Box(
         modifier = modifier
-            .background(Color(0xFF0B1320))
-            .clip(RoundedCornerShape(12.dp)),
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black)
+            .clickable(onClick = openVideo),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(16.dp)
+        AsyncImage(
+            model = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            contentDescription = "Video thumbnail",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+        Box(
+            modifier = Modifier
+                .size(width = 68.dp, height = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(YouTubeRed),
+            contentAlignment = Alignment.Center
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clickable(onClick = openVideo)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Play YouTube video",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.fillMaxSize().padding(14.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "Watch on YouTube",
-                style = PoppinsTypography().titleSmall,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Opens in your browser",
-                style = PoppinsTypography().bodySmall,
-                color = Color.White.copy(alpha = 0.7f),
-                fontSize = 11.sp
-            )
+            Icon(Icons.Default.PlayArrow, contentDescription = "Play on YouTube", tint = Color.White, modifier = Modifier.size(32.dp))
         }
+        Text(
+            text = "Opens on YouTube",
+            color = Color.White,
+            fontSize = 12.sp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(10.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.6f))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }
