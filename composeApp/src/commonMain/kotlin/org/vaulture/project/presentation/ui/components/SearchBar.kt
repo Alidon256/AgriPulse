@@ -284,12 +284,12 @@ fun SearchBar(
                                         ItemType.CHANNEL -> Icons.Default.AccountBox
                                         ItemType.SHORTS -> Icons.Default.SmartDisplay
                                         ItemType.AUDIO -> Icons.Default.MusicNote
-                                        ItemType.SONG -> TODO()
-                                        ItemType.ARTIST -> TODO()
-                                        ItemType.ALBUM -> TODO()
-                                        ItemType.PLAYLIST -> TODO()
-                                        ItemType.GENRE -> TODO()
-                                        ItemType.PODCAST -> TODO()
+                                        ItemType.SONG,
+                                        ItemType.ARTIST,
+                                        ItemType.ALBUM,
+                                        ItemType.PLAYLIST,
+                                        ItemType.GENRE,
+                                        ItemType.PODCAST -> Icons.Default.Search
                                     },
                                     text = suggestion.title,
                                     highlight = query,

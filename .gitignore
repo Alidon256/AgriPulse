@@ -27,3 +27,6 @@ node_modules/
 secrets.properties
 .vercel
 .env*
+
+# graphify knowledge graph
+graphify-out/

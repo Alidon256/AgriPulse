@@ -1,6 +1,18 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// JavaFX ships native code per OS, so pick the artifact for the machine building the desktop app.
+val javaFxVersion = "21.0.5"
+val javaFxClassifier: String = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arm = System.getProperty("os.arch").lowercase().contains("aarch64")
+    when {
+        os.contains("win") -> "win"
+        os.contains("mac") -> if (arm) "mac-aarch64" else "mac"
+        else -> if (arm) "linux-aarch64" else "linux"
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidApplication)
@@ -77,7 +89,10 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation("io.ktor:ktor-client-cio:3.3.2")
-                implementation("javazoom:jlayer:1.0.1")
+                // JavaFX media powers in-app audio and video playback on desktop.
+                listOf("base", "graphics", "controls", "media", "swing").forEach { module ->
+                    implementation("org.openjfx:javafx-$module:$javaFxVersion:$javaFxClassifier")
+                }
             }
         }
 
@@ -100,8 +115,8 @@ android {
         applicationId = "org.vaulture.project"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     packaging {
         resources {
@@ -123,9 +138,10 @@ compose.desktop {
     application {
         mainClass = "org.vaulture.project.MainKt"
         nativeDistributions {
+            modules("java.compiler", "java.instrument", "java.management", "java.naming", "java.prefs", "java.sql", "jdk.jfr", "jdk.unsupported", "jdk.unsupported.desktop", "java.net.http", "jdk.crypto.ec")
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Exe)
             packageName = "AgriPulse"
-            packageVersion = "1.0.0"
+            packageVersion = "1.1.0"
             description = "AgriPulse - African Smallholder Agricultural & Climate Intelligence Platform"
             vendor = "AgriPulse"
             copyright = "© 2026 AgriPulse"

@@ -19,13 +19,12 @@ import org.vaulture.project.features.home.domain.model.CheckInEntry
 
 object AgriPulseConfig {
     /**
-     * Gemini API Key provider.
-     * Can be set dynamically via AgriPulseConfig.geminiApiKey = "..." or environment.
+     * Gemini requests go through the AgriPulse server proxy (api/gemini.js on Vercel).
+     * The Gemini API key lives only in the server's GEMINI_API_KEY environment variable,
+     * so no client build (Android, desktop or web) ever contains it.
+     * Point this at a local proxy (for example http://localhost:3000/api/gemini) when developing.
      */
-    var geminiApiKey: String = ""
-        get() = field.ifBlank {
-            "AIzaSyBtBQyWB7iVtme1eAQt9qC4ycU0K5Jmsjk"
-        }
+    var geminiProxyUrl: String = "https://agripulse-web.vercel.app/api/gemini"
 }
 
 @Serializable
@@ -82,7 +81,7 @@ data class CropVisionDiagnosis(
 )
 
 class GeminiService(
-    private val apiKeyProvider: () -> String = { AgriPulseConfig.geminiApiKey }
+    private val endpointProvider: () -> String = { AgriPulseConfig.geminiProxyUrl }
 ) {
     private val client = HttpClient {
         install(ContentNegotiation) {
@@ -94,7 +93,7 @@ class GeminiService(
     }
 
     private val url: String
-        get() = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKeyProvider()}"
+        get() = endpointProvider()
 
     private suspend fun <T> retryWithBackoff(
         times: Int = 3,

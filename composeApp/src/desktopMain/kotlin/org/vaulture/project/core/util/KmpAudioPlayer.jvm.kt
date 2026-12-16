@@ -3,137 +3,91 @@ package org.vaulture.project.core.util
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.*
+import javafx.scene.media.Media
+import javafx.scene.media.MediaPlayer
+import javafx.util.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
-import javazoom.jl.player.Player
-import java.io.ByteArrayInputStream
-import java.io.InputStream
-import java.net.URI
 
+/**
+ * Desktop audio player backed by JavaFX media. It streams the file instead of downloading it
+ * first, and supports real pause, resume and seeking (MP3, AAC/M4A, WAV and HLS).
+ */
 class JvmAudioPlayer : KmpAudioPlayer {
     override val isPlaying = MutableStateFlow(false)
     override val currentPosition = MutableStateFlow(0L)
     override val duration = MutableStateFlow(0L)
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var playJob: Job? = null
-    private var progressJob: Job? = null
-
     @Volatile
-    private var activePlayer: Player? = null
-    @Volatile
-    private var activeInputStream: InputStream? = null
-
-    private var currentUrl: String? = null
-    private var startTimeMs: Long = 0L
-    private var pausedPositionMs: Long = 0L
+    private var player: MediaPlayer? = null
 
     override fun play(url: String, title: String, artist: String) {
-        stopAudioInternal()
-
-        currentUrl = url
-        pausedPositionMs = 0L
-        currentPosition.value = 0L
-
-        playJob = scope.launch {
+        if (url.isBlank()) return
+        JavaFxRuntime.runLater {
+            releasePlayer()
+            currentPosition.value = 0L
+            duration.value = 0L
             try {
-                isPlaying.value = true
-                startTimeMs = System.currentTimeMillis()
-
-                println("JVM AudioPlayer: Downloading audio buffer for '$title' ($url)...")
-                val connection = URI.create(url).toURL().openConnection()
-                connection.connectTimeout = 10000
-                connection.readTimeout = 15000
-
-                val bytes = connection.getInputStream().use { it.readBytes() }
-                if (!isActive) return@launch
-
-                println("JVM AudioPlayer: Downloaded ${bytes.size} bytes. Initializing Player...")
-                val byteArrayStream = ByteArrayInputStream(bytes)
-                activeInputStream = byteArrayStream
-
-                val jlPlayer = Player(byteArrayStream)
-                activePlayer = jlPlayer
-
-                progressJob = scope.launch {
-                    while (isActive && isPlaying.value) {
-                        val elapsed = System.currentTimeMillis() - startTimeMs + pausedPositionMs
-                        currentPosition.value = elapsed
-                        delay(200)
-                    }
-                }
-
-                println("JVM AudioPlayer: Starting playback for '$title'...")
-                jlPlayer.play()
-
-                if (isActive) {
-                    withContext(Dispatchers.Main) {
-                        isPlaying.value = false
-                        currentPosition.value = 0L
-                    }
-                }
+                val mediaPlayer = MediaPlayer(Media(url))
+                bind(mediaPlayer)
+                player = mediaPlayer
+                mediaPlayer.play()
             } catch (e: Exception) {
-                if (e !is CancellationException) {
-                    println("JVM AudioPlayer Exception: ${e.message}")
-                }
-            } finally {
-                progressJob?.cancel()
+                isPlaying.value = false
+                System.err.println("JvmAudioPlayer: cannot play '$title': ${e.message}")
             }
         }
     }
 
+    private fun bind(mediaPlayer: MediaPlayer) {
+        mediaPlayer.setOnReady {
+            duration.value = mediaPlayer.totalDuration.toMillis().toLong().coerceAtLeast(0L)
+        }
+        mediaPlayer.currentTimeProperty().addListener { _, _, now ->
+            currentPosition.value = now.toMillis().toLong()
+        }
+        mediaPlayer.setOnPlaying { isPlaying.value = true }
+        mediaPlayer.setOnPaused { isPlaying.value = false }
+        mediaPlayer.setOnStopped { isPlaying.value = false }
+        mediaPlayer.setOnEndOfMedia {
+            isPlaying.value = false
+            mediaPlayer.stop()
+        }
+        mediaPlayer.setOnError {
+            isPlaying.value = false
+            System.err.println("JvmAudioPlayer: playback error: ${mediaPlayer.error?.message}")
+        }
+    }
+
     override fun pause() {
-        if (!isPlaying.value) return
-        pausedPositionMs = currentPosition.value
-        isPlaying.value = false
-        stopAudioInternal()
+        JavaFxRuntime.runLater { player?.pause() }
     }
 
     override fun resume() {
-        val url = currentUrl ?: return
-        if (isPlaying.value) return
-        play(url, "", "")
+        JavaFxRuntime.runLater { player?.play() }
     }
 
     override fun stop() {
-        isPlaying.value = false
-        pausedPositionMs = 0L
-        currentPosition.value = 0L
-        stopAudioInternal()
-    }
-
-    private fun stopAudioInternal() {
-        progressJob?.cancel()
-        progressJob = null
-
-        val p = activePlayer
-        activePlayer = null
-        try {
-            p?.close()
-        } catch (e: Exception) {
-            println("JVM AudioPlayer close error: ${e.message}")
+        JavaFxRuntime.runLater {
+            player?.stop()
+            currentPosition.value = 0L
         }
-
-        val s = activeInputStream
-        activeInputStream = null
-        try {
-            s?.close()
-        } catch (e: Exception) {
-            println("JVM AudioPlayer stream close error: ${e.message}")
-        }
-
-        playJob?.cancel()
-        playJob = null
     }
 
     override fun seekTo(positionMs: Long) {
-        pausedPositionMs = positionMs
-        currentPosition.value = positionMs
+        JavaFxRuntime.runLater { player?.seek(Duration.millis(positionMs.toDouble())) }
     }
 
-    fun cleanup() {
-        stop()
-        scope.cancel()
+    private fun releasePlayer() {
+        player?.let {
+            it.stop()
+            it.dispose()
+        }
+        player = null
+        isPlaying.value = false
+    }
+
+    fun release() {
+        JavaFxRuntime.runLater { releasePlayer() }
     }
 }
 
@@ -143,9 +97,7 @@ actual fun createAudioPlayer(): KmpAudioPlayer = JvmAudioPlayer()
 actual fun rememberKmpAudioPlayer(): KmpAudioPlayer {
     val player = remember { JvmAudioPlayer() }
     DisposableEffect(player) {
-        onDispose {
-            player.cleanup()
-        }
+        onDispose { player.release() }
     }
     return player
 }

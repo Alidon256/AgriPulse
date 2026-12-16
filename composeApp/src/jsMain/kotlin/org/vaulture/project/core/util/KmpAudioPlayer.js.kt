@@ -23,7 +23,10 @@ class WebAudioPlayer : KmpAudioPlayer {
         a.onplay = { isPlaying.value = true }
         a.onpause = { isPlaying.value = false }
         a.ontimeupdate = { currentPosition.value = (a.currentTime * 1000).toLong() }
-        a.onloadedmetadata = { duration.value = (a.duration * 1000).toLong() }
+        a.onloadedmetadata = {
+            val seconds = a.duration
+            duration.value = if (seconds.isFinite()) (seconds * 1000).toLong() else 0L
+        }
         a.onended = { isPlaying.value = false }
     }
 

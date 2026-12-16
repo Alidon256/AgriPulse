@@ -353,15 +353,18 @@ service firebase.storage {
 
 ## 8. Google Gemini AI Configuration
 
-AgriPulse integrates directly with Google Gemini 2.5 Flash via a lightweight, multiplatform Ktor HTTP client without heavy platform-specific SDK dependencies.
+AgriPulse talks to Google Gemini 2.5 Flash through a small server proxy (`api/gemini.js`, a Vercel serverless function). The apps send their prompt to the proxy, and the proxy adds the API key and forwards the request to Gemini. The key never ships inside the Android, desktop or web builds, and it is never committed to this repository.
 
 ### Configuration
-Configure your Gemini API key in application startup code or via configuration constants:
+1. Create a Gemini API key in Google AI Studio and restrict it to the Generative Language API.
+2. In the Vercel project settings, add it as an environment variable named `GEMINI_API_KEY`, then redeploy.
+3. The apps call `https://agripulse-web.vercel.app/api/gemini` by default. To use your own deployment or a local proxy, set the endpoint at startup:
 
 ```kotlin
-// In application configuration or test harness:
-AgriPulseConfig.geminiApiKey = "YOUR_GEMINI_API_KEY_HERE"
+AgriPulseConfig.geminiProxyUrl = "http://localhost:3000/api/gemini"
 ```
+
+The proxy accepts only POST requests with text and image parts, fixes the model on the server side and rate-limits each client IP.
 
 ### Diagnostic Process
 1. **Symptom Parsing**: Natural language field input is tokenized and mapped against localized crop pathogen profiles.
