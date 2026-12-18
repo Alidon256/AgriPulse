@@ -1,36 +1,28 @@
 package org.vaulture.project.core.util
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.flow.MutableStateFlow
 
-class NoOpAudioPlayer : KmpAudioPlayer {
-    override val isPlaying = MutableStateFlow(false)
-    override val currentPosition = MutableStateFlow(0L)
-    override val duration = MutableStateFlow(0L)
-    override fun play(url: String, title: String, artist: String) {}
-    override fun pause() {}
-    override fun resume() {}
-    override fun stop() {}
-    override fun seekTo(positionMs: Long) {}
+private var appContext: Context? = null
+
+/** Call from the activity before the app starts Koin, which creates the shared audio player. */
+fun initAudioPlayer(context: Context) {
+    appContext = context.applicationContext
 }
 
-actual fun createAudioPlayer(): KmpAudioPlayer = NoOpAudioPlayer()
+actual fun createAudioPlayer(): KmpAudioPlayer =
+    AndroidAudioPlayer(checkNotNull(appContext) { "initAudioPlayer(context) must be called first" })
 
 @Composable
 actual fun rememberKmpAudioPlayer(): KmpAudioPlayer {
     val context = LocalContext.current
     val player = remember { AndroidAudioPlayer(context) }
 
-    LaunchedEffect(player) {
-        player.updateProgress()
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { player.stop() }
+    DisposableEffect(player) {
+        onDispose { player.release() }
     }
 
     return player

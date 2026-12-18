@@ -21,6 +21,7 @@ import dev.gitlive.firebase.initialize
 import kotlinx.coroutines.launch
 import org.vaulture.project.App
 import org.vaulture.project.core.network.initializeFirebase
+import org.vaulture.project.core.util.initAudioPlayer
 import org.vaulture.project.features.auth.data.AuthServiceImpl
 import org.vaulture.project.features.auth.data.signInWithGoogleIdToken
 
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         initializeFirebase(this)
+        initAudioPlayer(this)
 
         Firebase.firestore.setSettings(persistenceEnabled = true)
 

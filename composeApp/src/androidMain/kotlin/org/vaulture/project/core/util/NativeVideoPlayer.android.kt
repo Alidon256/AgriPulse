@@ -47,6 +47,10 @@ private fun extractYouTubeId(url: String): String? {
     return null
 }
 
+private const val PAUSE_YOUTUBE_JS =
+    "document.querySelector('iframe').contentWindow.postMessage(" +
+        "'{\"event\":\"command\",\"func\":\"pauseVideo\",\"args\":[]}', '*')"
+
 @OptIn(UnstableApi::class)
 @Composable
 actual fun PlatformYouTubePlayer(
@@ -76,6 +80,8 @@ actual fun PlatformYouTubePlayer(
 
             AndroidView(
                 factory = { ctx ->
+                    // YouTube refuses embeds (errors 152 and 153) unless the app names itself as the referrer.
+                    val appOrigin = "https://${ctx.packageName}"
                     WebView(ctx).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -114,18 +120,23 @@ actual fun PlatformYouTubePlayer(
                             </head>
                             <body>
                                 <iframe 
-                                    src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=${if (autoPlay) 1 else 0}&playsinline=1&rel=0&modestbranding=1" 
+                                    src="https://www.youtube.com/embed/$youtubeId?autoplay=${if (autoPlay) 1 else 0}&playsinline=1&rel=0&enablejsapi=1&origin=$appOrigin" 
+                                    referrerpolicy="strict-origin-when-cross-origin"
                                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
                                     allowfullscreen>
                                 </iframe>
                             </body>
                             </html>
                         """.trimIndent()
-                        loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "UTF-8", null)
+                        loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "UTF-8", null)
+                        if (autoPlay) {
+                            PlaybackCoordinator.onStarted(this) { evaluateJavascript(PAUSE_YOUTUBE_JS, null) }
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
                 onRelease = { webView ->
+                    PlaybackCoordinator.onReleased(webView)
                     webView.stopLoading()
                     webView.loadUrl("about:blank")
                     webView.destroy()
